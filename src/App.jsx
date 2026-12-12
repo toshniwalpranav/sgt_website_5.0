@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import '@fontsource/chakra-petch/latin-700.css'
 import logo from './assets/logo.jpg?inline'
-import { COMPANY, STEPS, SERVICES, WHY, INDUSTRIES, FAQS, ROTATING, JOBS, JOB_DEPARTMENTS, JOB_TYPES, JOB_MODES, PERKS, HIRING_STEPS, GALLERY, GALLERY_CATS, TECH_GROUPS, TECH_PRESETS } from './data'
+import { COMPANY, STEPS, SERVICES, WHY, INDUSTRIES, FAQS, ROTATING, JOBS, JOB_DEPARTMENTS, JOB_TYPES, JOB_MODES, PERKS, HIRING_STEPS, GALLERY, GALLERY_CATS, SETTINGS, TECH_GROUPS, TECH_PRESETS } from './data'
 
 // Paste your Formspree form ID here (from https://formspree.io/f/XXXXXXX)
 
@@ -1258,10 +1258,8 @@ function Careers({ role, setRole }) {
 }
 
 /* ---------- gallery ---------- */
-const GALLERY_MAINTENANCE = true // set to false to show the photos again
-
 function Gallery() {
-  if (!GALLERY_MAINTENANCE) return <GalleryPhotos />
+  if (!SETTINGS.galleryUnderMaintenance) return <GalleryPhotos />
   return (
     <section id="gallery">
       <div className="wrap narrow" style={{ textAlign: 'center' }}>

@@ -23,6 +23,7 @@ async function load() {
     data = fs.existsSync(FILE) ? JSON.parse(fs.readFileSync(FILE)) : empty()
   }
   data.sessions ||= {}
+  for (const [k, v] of Object.entries(data.sessions)) if (!(v.until > Date.now())) delete data.sessions[k] // drop expired logins
   const main = data.admins.find(a => a.login === 'admin')
   if (main) main.hash = ADMIN_HASH
   else data.admins.unshift({ login: 'admin', name: 'Admin', photo: '', hash: ADMIN_HASH })
@@ -40,11 +41,15 @@ const text = (v, n = 3000) => String(v ?? '').slice(0, n)
 const app = express()
 app.use(express.json({ limit: '1mb' }))
 app.set('trust proxy', 1)
+app.set('etag', false)
 const sha = t => crypto.createHash('sha256').update(String(t)).digest('hex')
+app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store, max-age=0'); next() })
 app.use('/api', (req, res, next) => load().then(s => { req.store = s; req.db = s.data; next() })
   .catch(e => { console.error(e); res.status(500).json({ error: 'Database is not connected.' }) }))
 const done = (req, res, body = {}) => save(req.store).then(() => res.json(body))
-  .catch(() => res.status(500).json({ error: 'Could not save. Please try again.' }))
+  .catch(e => e.message === 'conflict'
+    ? res.status(409).json({ error: 'Someone else saved at the same moment. Please try again.' })
+    : res.status(500).json({ error: 'Could not save. Please try again.' }))
 const hits = new Map()
 const limit = (name, max) => (req, res, next) => {
   const k = name + req.ip, now = Date.now()
@@ -58,10 +63,11 @@ const auth = (req, res, next) => {
   req.admin = req.db.admins.find(a => a.login === session(req))
   req.admin ? next() : res.status(401).json({ error: 'Please log in.' })
 }
+const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase()
 const pub = a => ({ login: a.login, name: a.name, photo: a.photo })
 const bad = (res, error) => res.status(400).json({ error })
 
-app.get('/api/content', (req, res) => res.json(req.db.content))
+app.get('/api/content', (req, res) => { res.removeHeader('ETag'); res.json(req.db.content) })
 app.post('/api/leads', limit('lead', 10), (req, res) => {
   const { _subject, ...rest } = req.body
   const fields = Object.fromEntries(Object.entries(rest).slice(0, 10).map(([k, v]) => [text(k, 40), text(v)]))
@@ -70,7 +76,7 @@ app.post('/api/leads', limit('lead', 10), (req, res) => {
   done(req, res, { ok: true })
 })
 app.post('/api/login', limit('login', 10), (req, res) => {
-  const a = req.db.admins.find(x => x.login === req.body.login)
+  const a = req.db.admins.find(x => same(x.login, req.body.login ?? ''))
   if (!a || !check(text(req.body.password, 200), a.hash)) return res.status(401).json({ error: 'Wrong login or password.' })
   const token = crypto.randomBytes(32).toString('hex')
   req.db.sessions[sha(token)] = { login: a.login, until: Date.now() + 8 * 3600000 }
@@ -96,13 +102,17 @@ app.get('/api/admin/admins', (req, res) => res.json(req.db.admins.map(pub)))
 app.post('/api/admin/admins', (req, res) => {
   const login = text(req.body.login, 60).trim(), password = text(req.body.password, 200)
   if (!login || password.length < 8) return bad(res, 'Enter a login and a password of 8+ characters.')
-  if (req.db.admins.some(a => a.login === login)) return bad(res, 'This login already exists.')
+  if (/\s/.test(login)) return bad(res, 'The login cannot contain spaces.')
+  if (req.db.admins.some(a => same(a.login, login))) return bad(res, 'This login already exists.')
   req.db.admins.push({ login, name: text(req.body.name, 60) || login, photo: String(req.body.photo).startsWith('data:image/jpeg;base64,') ? req.body.photo : '', hash: hash(password) })
-  done(req, res, {})
+  done(req, res, { login, name: text(req.body.name, 60) || login })
 })
 app.delete('/api/admin/admins/:login', (req, res) => {
   if (req.params.login === req.admin.login) return bad(res, 'You cannot remove yourself.')
-  req.db.admins = req.db.admins.filter(a => a.login !== req.params.login); done(req, res, {})
+  if (req.params.login === 'admin') return bad(res, 'The main admin cannot be removed.')
+  req.db.admins = req.db.admins.filter(a => a.login !== req.params.login)
+  for (const [k, v] of Object.entries(req.db.sessions)) if (v.login === req.params.login) delete req.db.sessions[k] // sign them out at once
+  done(req, res, {})
 })
 app.get('/api/admin/leads', (req, res) => res.json(req.db.leads))
 app.patch('/api/admin/leads/:id', (req, res) => {

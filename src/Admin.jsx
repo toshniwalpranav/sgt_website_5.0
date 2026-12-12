@@ -9,7 +9,7 @@ const api = async (url, method = 'GET', body) => {
   return j
 }
 const PAGES = {
-  'Services': ['SERVICES'], 'FAQ': ['FAQS'], 'Home': ['ROTATING', 'INDUSTRIES', 'WHY', 'STEPS'], 'Gallery': ['GALLERY'],
+  'Services': ['SERVICES'], 'FAQ': ['FAQS'], 'Home': ['INDUSTRIES', 'WHY', 'STEPS'], 'Gallery': ['SETTINGS', 'GALLERY'],
   'Contact': ['COMPANY'], 'Careers text': ['PERKS', 'HIRING_STEPS'],
 }
 const has = (item, q) => JSON.stringify(item).toLowerCase().includes(q.toLowerCase())
@@ -54,18 +54,28 @@ function Editor({ id }) {
     if (jobs) item.posted = new Date().toISOString().slice(0, 10)
     insert(value.length, item)
   }
+  // writes to the database; the website reads it on its next load
+  const publish = async (next, done = 'Saved and published') => {
+    try {
+      await api('admin/content/' + id, 'PUT', { value: next })
+      window.__content[id] = next; setMsg(done); return true
+    } catch (e) { setMsg(e.message); return false }
+  }
+  // remove / hide / show / move / close job: change the list AND publish straight away
+  const apply = async (next, done) => {
+    if (records && !next.some(x => !x.hidden)) return setMsg('Keep at least one block visible.')
+    change(next); await publish(next, done)
+  }
   const move = (i, d) => {
     const n = [...value]
     ;[n[i], n[i + d]] = [n[i + d], n[i]]
-    change(n); setOpen(i + d)
+    apply(n, 'Moved and published'); setOpen(i + d)
   }
   const patch = (i, item) => change(value.map((x, j) => j === i ? item : x))
+  const patchNow = (i, item, done) => apply(value.map((x, j) => j === i ? item : x), done)
   const save = async () => {
     if (records && !value.some(x => !x.hidden)) return setMsg('Keep at least one block visible.')
-    try {
-      await api('admin/content/' + id, 'PUT', { value })
-      window.__content[id] = value; setHistory([]); setMsg('Saved')
-    } catch (e) { setMsg(e.message) }
+    if (await publish(value)) setHistory([])
   }
   const current = records ? value[open] : null
   return (
@@ -82,16 +92,16 @@ function Editor({ id }) {
             <div key={i} className={i === open ? 'block on' : 'block'}>
               <div className="bar">
                 <button className="title" onClick={() => setOpen(i === open ? -1 : i)}>{titleOf(item, i)}</button>
-                {jobs ? <button onClick={() => patch(i, { ...item, open: item.open === false })}>{item.open === false ? 'Reopen' : 'Close job'}</button> : <>
+                {jobs ? <button onClick={() => patchNow(i, { ...item, open: item.open === false }, item.open === false ? 'Job reopened and published' : 'Job closed and published')}>{item.open === false ? 'Reopen' : 'Close job'}</button> : <>
                   <button aria-label="Move up" disabled={!i} onClick={() => move(i, -1)}>↑</button>
                   <button aria-label="Move down" disabled={i === value.length - 1} onClick={() => move(i, 1)}>↓</button>
-                  <button onClick={() => patch(i, { ...item, hidden: !item.hidden })}>{item.hidden ? 'Show' : 'Hide'}</button>
+                  <button onClick={() => patchNow(i, { ...item, hidden: !item.hidden }, item.hidden ? 'Shown on website' : 'Hidden from website')}>{item.hidden ? 'Show' : 'Hide'}</button>
                 </>}
               </div>
               {i === open && <>
                 <Field value={item} set={n => patch(i, n)} />
                 <button onClick={() => insert(i + 1, fresh(item))}>Duplicate</button>
-                <button className="danger" disabled={value.length < 2} onClick={() => { change(value.filter((_, j) => j !== i)); setOpen(-1) }}>Delete</button>
+                <button className="danger" disabled={value.length < 2} onClick={() => { apply(value.filter((_, j) => j !== i), 'Removed from website'); setOpen(-1) }}>Delete</button>
               </>}
             </div>
           ))}
@@ -173,6 +183,8 @@ function Admins({ me }) {
   const [confirmId, setConfirmId] = useState('')
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
+  const [created, setCreated] = useState(null)
+  const [copied, setCopied] = useState(false)
   const load = () => api('admin/admins').then(setList).catch(e => setNotice(e.message))
   useEffect(() => { load() }, [])
   const input = key => ({ value: f[key], onChange: e => setF({ ...f, [key]: e.target.value }) })
@@ -180,9 +192,16 @@ function Admins({ me }) {
   const create = async e => {
     e.preventDefault()
     try {
-      await api('admin/admins', 'POST', f)
-      setNotice(`${f.name} was added.`); setF(EMPTY_ADMIN); setError(''); setPanel(false); load()
+      const login = f.login.trim()
+      await api('admin/admins', 'POST', { ...f, login })
+      setCreated({ name: f.name, login, password: f.password }); setCopied(false)
+      setNotice(''); setF(EMPTY_ADMIN); setError(''); setPanel(false); load()
     } catch (x) { setError(x.message) }
+  }
+  const signInUrl = location.origin + '/#/admin'
+  const copy = async () => {
+    const text = `Admin sign in\nAddress: ${signInUrl}\nLogin: ${created.login}\nPassword: ${created.password}`
+    try { await navigator.clipboard.writeText(text); setCopied(true) } catch { setCopied(false) }
   }
   const remove = async a => {
     if (confirmId !== a.login) return setConfirmId(a.login)
@@ -201,6 +220,13 @@ function Admins({ me }) {
         </div>
         <input aria-label="Search admins" placeholder="Search by name or login" value={q} onChange={e => setQ(e.target.value)} />
         {notice && <p className="ad-notice" role="status">{notice}</p>}
+        {created && <section className="ad-cred" role="status">
+          <h3>{created.name} can now sign in</h3>
+          <p>Saved in the database. This admin has the same full access and the same dashboard as you. Share these details now: the password is stored scrambled and cannot be shown again.</p>
+          <p><b>Address:</b> {signInUrl}<br /><b>Login:</b> {created.login}<br /><b>Password:</b> {created.password}</p>
+          <button className="navy" onClick={copy}>{copied ? 'Copied' : 'Copy details'}</button>
+          <button onClick={() => setCreated(null)}>Done</button>
+        </section>}
         <section>
           {list.filter(a => `${a.name} ${a.login}`.toLowerCase().includes(q.toLowerCase())).map(a => (
             <div className="ad-row" key={a.login}>
