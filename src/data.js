@@ -204,6 +204,11 @@ export const GALLERY = [
   { title: 'Dashboard project', cat: 'Projects', caption: 'Analytics dashboard for a SaaS product.', src: '' },
 ]
 
+/* ================= SETTINGS =================
+   Switches you can change from Admin > Pages > Gallery without touching code.
+   galleryUnderMaintenance: true shows "Gallery is under maintenance", false shows the photos. */
+export const SETTINGS = { galleryUnderMaintenance: true }
+
 /* ================= TECH STACK =================
    Add or remove a technology: edit this list and put a logo file named after it
    in src/assets/tech/ (for example 'Rust' -> rust.svg). Logos without a file are skipped. */
